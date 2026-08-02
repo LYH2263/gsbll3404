@@ -203,6 +203,99 @@ label-3404/
 
 ---
 
+## 🧰 工程化
+
+### 环境变量（对外仅认 `DUTY_*`）
+
+> 敏感值禁止写入可提交源码。复制 `.env.example` 为 `.env`（`make bootstrap` 自动完成），`.env` 已被 `.gitignore` 忽略。
+> 内部映射：yml 里用 `spring.datasource.url: ${DUTY_DB_URL}`、`jwt.secret: ${DUTY_JWT_SECRET}`，对外文档 / compose / CI 只使用 `DUTY_*`，**不再使用 `SPRING_DATASOURCE_*` 作为对外约定名**。
+
+| 变量名 | 说明 | 示例 / 占位 |
+|--------|------|-------------|
+| `DUTY_DB_URL` | MySQL JDBC 连接串 | `jdbc:mysql://db:3306/duty_system?...` |
+| `DUTY_DB_USER` | MySQL 用户名 | `root` |
+| `DUTY_DB_PASSWORD` | MySQL 密码（敏感，注入） | `change-me-db-password` |
+| `DUTY_JWT_SECRET` | JWT 签名密钥（≥32 字节，敏感） | `change-me-jwt-secret-...` |
+| `DUTY_JWT_EXPIRATION_MS` | JWT 过期毫秒（仅 local/ci 生效） | `86400000` |
+| `FRONTEND_PORT` | 前端对外端口 | `3000` |
+| `BACKEND_PORT` | 后端对外端口 | `8000` |
+| `DB_PORT` | MySQL 对外端口 | `3306` |
+
+### 三 Profile 差异（仅允许 `local` \| `ci` \| `prod`）
+
+激活方式：`spring.profiles.active`（默认本地 `local`，由 `SPRING_PROFILES_ACTIVE` 覆盖；compose 注入 `prod`）。
+
+| Profile | 敏感值来源 | JWT 过期 | 用途 |
+|---------|-----------|----------|------|
+| `local` | `DUTY_*` 环境变量，缺失回退非生产占位 | `86400000`（可由 `DUTY_JWT_EXPIRATION_MS` 覆盖） | 本地开发（默认） |
+| `ci` | 内置**非生产占位值**（保证 `./mvnw test` 能启动） | `86400000` | CI / `mvn test` |
+| `prod` | 强制 `DUTY_*` 注入，无默认值（缺失即启动失败） | **固定 `3600000`（1 小时，强制上限）** | 生产 |
+
+### `make` 目标
+
+| 目标 | 作用 |
+|------|------|
+| `make bootstrap` | 校验 Node(20.LTS)/Java(17)；无 `.env` 时由 `.env.example` 复制生成 |
+| `make up` | `docker compose up --build -d` |
+| `make down` | `docker compose down` |
+| `make logs` | `docker compose logs -f` |
+| `make test-backend` | `cd backend && ./mvnw test`（CI **禁止** `-DskipTests`） |
+| `make build-frontend` | `npm ci` + `GENERATE_SOURCEMAP=false npm run build`（禁止 `npm install`） |
+| `make prod-up` | `docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d` |
+
+### 构建约定
+
+- **前端**：Node 锁定 `20.LTS`（`package.json` `engines.node=20.x` + `.nvmrc=20`）；构建 / CI 一律 `npm ci`；生产构建 `GENERATE_SOURCEMAP=false`。
+- **后端**：Java 17；统一用 Maven Wrapper（`./mvnw` / `mvnw.cmd`），CI 与文档禁止依赖宿主 `mvn`；`mysql-connector-j` 显式固定 `8.3.0`；`backend/Dockerfile` 中 `-DskipTests` **仅 image build 阶段允许**。
+
+### 健康检查
+
+- 路径固定 `/api/health`，匿名放行，HTTP 200，响应体：`{ "status": "UP" }`。
+- `docker-compose.yml` 的 `backend` 以 `curl -f http://127.0.0.1:8080/api/health` 探活（`backend/Dockerfile` 已安装 `curl`）；`frontend` 的 `depends_on` 等待 `backend` **healthy**。
+- 镜像标签：`duty-frontend:<git-sha-short>` / `duty-backend:<git-sha-short>`，并额外打 `:local` 供本地 compose 使用；compose project name 固定 `label-3404`。
+
+### CI/CD（GitHub Actions）
+
+工作流位于 `.github/workflows/`，仅两个文件：`ci.yml`（`pull_request` + `push` 到 `main`/`master`）与 `release.yml`（仅 `push` tag `v*.*.*`）。
+
+**`ci.yml` job 依赖图**：
+
+```
+lint-and-lockfile ┐
+backend-test      ├─► compose-smoke
+frontend-build    ┘
+```
+
+- `lint-and-lockfile`：`npm ci`（锁文件一致性门禁）+ 校验 `.nvmrc=20`、`engines.node=20.x`；并跑前端 `npm audit`。
+- `backend-test`：Java 17 + `./mvnw test`（**禁止 `-DskipTests`**），`SPRING_PROFILES_ACTIVE=ci` + `DUTY_*` 占位值；纯单元/切片测试不起 MySQL；额外输出依赖树报告。
+- `frontend-build`：Node 20 + `npm ci` + `npm run build`（`GENERATE_SOURCEMAP=false`）。
+- `compose-smoke`：`needs` 前三者；`cp .env.example .env` → `docker compose build` + `up -d` → 等待 backend healthy → `curl` 校验 `:8000/api/health` 含 `UP` 且 `:3000` 可达 → `docker compose down -v`。
+
+**依赖安全门禁（报告不阻断）**：
+
+- 前端 CRA（`react-scripts@5`）的传递依赖会带来大量 high 审计噪音，无法靠微调版本清零，本轮**不要求**清零、也不迁移离 CRA。
+- `npm audit` 强制走官方源 `registry.npmjs.org`（npmmirror 的 audit 接口常 404），并 `continue-on-error`，结果写入 job summary 与 `audit-frontend.txt` artifact。
+- 后端仅输出 `mvnw dependency:tree` 至 artifact，不做 NVD 在线刷库、不因 CVE 报告导致 job 变红。
+
+**tag 发布流程（`release.yml`）**：
+
+1. 打 tag：`git tag v1.2.0 && git push origin v1.2.0`（须匹配 `v*.*.*`）。
+2. 工作流登录 GHCR（`GITHUB_TOKEN`），用 `backend/Dockerfile` / `frontend/Dockerfile` 构建镜像。
+3. 推送标签：`duty-backend:<git-sha-short>` + `duty-backend:<tag>`，`duty-frontend` 同理（镜像名遵守第 1 轮规范）。
+4. release 的后端镜像构建允许 `-DskipTests`（质量门禁已在 `ci.yml` 的 `backend-test` 保证，与「仅 image build 可 skip」一致）。
+
+### 生产加固
+
+用 `make prod-up`（= `docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d`）叠加 `docker-compose.prod.yml`：
+
+- 后端：`SPRING_PROFILES_ACTIVE=prod` + `JAVA_TOOL_OPTIONS=-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0`。
+- 前端：挂载 `frontend/nginx.prod.conf`，开启 `gzip`、静态资源 `Cache-Control`（`/static/**` immutable 长缓存，HTML `no-cache`），API 仍反代 `backend:8080`。
+- **MySQL `3306` 不再暴露到宿主机**（`ports: !reset []`，仅内部网络）；前端/后端端口仍可经 `.env` 配置，默认 `3000`/`8000`。
+- 上线前预检：`scripts/preflight.sh`（主路径，Windows 附 `preflight.ps1`），`make bootstrap` 末尾自动调用；校验 `.env` 含全部 `DUTY_*`、`DUTY_JWT_SECRET` 长度 ≥ 32、`.nvmrc=20`、`mvnw`、两个 workflow、`/api/health` 代码存在，任一失败非 0 退出。
+- 完整验收命令与约束回溯见 [`docs/engineering-acceptance.md`](docs/engineering-acceptance.md)。
+
+---
+
 ## 🔧 专业工程实践
 
 ### 1. 日志系统

@@ -1,0 +1,16 @@
+# ==========================================================================
+# ci Profile —— 持续集成 / `./mvnw test`
+# 例外说明：允许在此提交「明显非生产」的占位值，保证 CI / mvn test 能启动，
+# 无需外部注入即可加载 Spring 上下文。切勿在此写入任何真实生产密钥。
+# ==========================================================================
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/duty_system_ci?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: ci
+    password: ci-placeholder-password
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+jwt:
+  # CI 环境允许较长过期时间（1 天）
+  secret: ci-placeholder-secret-not-for-production-32bytes!!
+  expiration: 86400000

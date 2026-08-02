@@ -1,0 +1,56 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+# 说明：release 阶段仅在 tag v*.*.* 触发。镜像构建复用 backend/Dockerfile，
+# 其中 image build 阶段使用 -DskipTests（与第 1 轮「仅 image build 可 skip」一致）——
+# 因为质量门禁已在 ci.yml 的 backend-test 中通过 ./mvnw test 保证。
+
+permissions:
+  contents: read
+  packages: write   # 推送 GHCR 需要
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY: ghcr.io
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 计算镜像坐标（owner 小写 / sha-short / tag）
+        id: meta
+        run: |
+          owner="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          echo "owner=$owner" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 遵守第 1 轮标签规范：duty-*:<sha-short> 与 duty-*:<tag>
+      - name: 构建并推送 backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/duty-backend:${{ steps.meta.outputs.sha }}
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/duty-backend:${{ steps.meta.outputs.tag }}
+
+      - name: 构建并推送 frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/duty-frontend:${{ steps.meta.outputs.sha }}
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/duty-frontend:${{ steps.meta.outputs.tag }}

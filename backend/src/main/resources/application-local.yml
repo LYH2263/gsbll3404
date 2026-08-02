@@ -1,0 +1,18 @@
+# ==========================================================================
+# local Profile —— 本地开发（默认激活）
+# 敏感值一律通过 DUTY_* 环境变量注入（见根目录 .env / .env.example）。
+# 此处 default 值仅为「本机直跑」兜底，均为明显的非生产占位符，
+# 禁止写入任何真实生产密钥。
+# ==========================================================================
+spring:
+  datasource:
+    url: ${DUTY_DB_URL:jdbc:mysql://localhost:3306/duty_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${DUTY_DB_USER:root}
+    password: ${DUTY_DB_PASSWORD:local-dev-password}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+jwt:
+  # jwt.secret / jwt.expiration 为业务代码（JwtUtil）读取的键，
+  # 这里用 DUTY_* 环境变量映射，避免改业务类。
+  secret: ${DUTY_JWT_SECRET:local-dev-secret-not-for-production-32b!}
+  expiration: ${DUTY_JWT_EXPIRATION_MS:86400000}
