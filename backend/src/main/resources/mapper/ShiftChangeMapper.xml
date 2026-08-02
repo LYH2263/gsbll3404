@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.duty.mapper.ShiftChangeMapper">
+
+    <resultMap id="shiftChangeDetail" type="com.duty.entity.ShiftChange">
+        <id property="id" column="sc_id"/>
+        <result property="applicantId" column="applicant_id"/>
+        <result property="targetId" column="target_id"/>
+        <result property="originalScheduleId" column="original_schedule_id"/>
+        <result property="targetScheduleId" column="target_schedule_id"/>
+        <result property="reason" column="reason"/>
+        <result property="status" column="sc_status"/>
+        <result property="adminId" column="admin_id"/>
+        <result property="executedAt" column="executed_at"/>
+        <result property="createdAt" column="sc_created_at"/>
+        <result property="updatedAt" column="sc_updated_at"/>
+        <result property="applicantName" column="applicant_name"/>
+        <result property="applicantEmployeeId" column="applicant_eid"/>
+        <result property="targetName" column="target_name"/>
+        <result property="targetEmployeeId" column="target_eid"/>
+        <association property="originalSchedule" javaType="com.duty.entity.DutySchedule">
+            <id property="id" column="os_id"/>
+            <result property="dutyDate" column="os_duty_date"/>
+            <result property="startTime" column="os_start_time"/>
+            <result property="endTime" column="os_end_time"/>
+            <result property="campus" column="os_campus"/>
+            <result property="location" column="os_location"/>
+            <result property="dormitoryAddress" column="os_dormitory_address"/>
+            <result property="status" column="os_status"/>
+        </association>
+        <association property="targetSchedule" javaType="com.duty.entity.DutySchedule">
+            <id property="id" column="ts_id"/>
+            <result property="dutyDate" column="ts_duty_date"/>
+            <result property="startTime" column="ts_start_time"/>
+            <result property="endTime" column="ts_end_time"/>
+            <result property="campus" column="ts_campus"/>
+            <result property="location" column="ts_location"/>
+            <result property="dormitoryAddress" column="ts_dormitory_address"/>
+            <result property="status" column="ts_status"/>
+        </association>
+    </resultMap>
+
+    <sql id="detailSelect">
+        SELECT
+            sc.id AS sc_id, sc.applicant_id, sc.target_id, sc.original_schedule_id, sc.target_schedule_id,
+            sc.reason, sc.status AS sc_status, sc.admin_id, sc.executed_at,
+            sc.created_at AS sc_created_at, sc.updated_at AS sc_updated_at,
+            u1.name AS applicant_name, u1.employee_id AS applicant_eid,
+            u2.name AS target_name, u2.employee_id AS target_eid,
+            os.id AS os_id, os.duty_date AS os_duty_date, os.start_time AS os_start_time,
+            os.end_time AS os_end_time, os.campus AS os_campus, os.location AS os_location,
+            os.dormitory_address AS os_dormitory_address, os.status AS os_status,
+            ts.id AS ts_id, ts.duty_date AS ts_duty_date, ts.start_time AS ts_start_time,
+            ts.end_time AS ts_end_time, ts.campus AS ts_campus, ts.location AS ts_location,
+            ts.dormitory_address AS ts_dormitory_address, ts.status AS ts_status
+        FROM shift_change sc
+        LEFT JOIN sys_user u1 ON sc.applicant_id = u1.id
+        LEFT JOIN sys_user u2 ON sc.target_id = u2.id
+        LEFT JOIN duty_schedule os ON sc.original_schedule_id = os.id
+        LEFT JOIN duty_schedule ts ON sc.target_schedule_id = ts.id
+    </sql>
+
+    <select id="findByApplicantId" resultMap="shiftChangeDetail">
+        <include refid="detailSelect"/>
+        WHERE sc.applicant_id = #{applicantId}
+        ORDER BY sc.created_at DESC
+    </select>
+
+    <select id="findPendingChanges" resultMap="shiftChangeDetail">
+        <include refid="detailSelect"/>
+        WHERE sc.status = '审核中'
+        ORDER BY sc.created_at DESC
+    </select>
+
+    <select id="findHistoryRecords" resultMap="shiftChangeDetail">
+        <include refid="detailSelect"/>
+        WHERE sc.status = '已执行'
+        <if test="startDate != null and startDate != ''">
+            AND sc.executed_at &gt;= #{startDate}
+        </if>
+        <if test="endDate != null and endDate != ''">
+            AND sc.executed_at &lt;= #{endDate}
+        </if>
+        ORDER BY sc.executed_at DESC
+    </select>
+
+    <select id="findDetailById" resultMap="shiftChangeDetail">
+        <include refid="detailSelect"/>
+        WHERE sc.id = #{id}
+    </select>
+
+</mapper>

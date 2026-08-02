@@ -1,0 +1,128 @@
+.date-navigator {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+  padding: 16px 20px;
+  background: #fff;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.current-date {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 180px;
+  text-align: center;
+}
+
+.campus-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.campus-group {
+  overflow: hidden;
+}
+
+.campus-header {
+  padding: 16px 20px;
+  background: #fafafa;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+}
+
+.campus-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.campus-title svg {
+  color: var(--primary);
+}
+
+.campus-count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.campus-body {
+  padding: 0;
+}
+
+.duty-person-item {
+  border-bottom: 1px solid #f5f5f5;
+}
+
+.duty-person-item:last-child {
+  border-bottom: none;
+}
+
+.duty-person-header {
+  padding: 14px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.duty-person-header:hover {
+  background: #fafafa;
+}
+
+.duty-person-basic {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.duty-person-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.duty-person-eid {
+  font-size: 13px;
+  color: var(--text-light);
+  margin-left: 8px;
+}
+
+.duty-person-detail {
+  padding: 12px 20px 16px 68px;
+  background: #fafafa;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: slideDown 0.2s ease;
+}
+
+.detail-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.detail-row svg {
+  color: var(--text-light);
+  flex-shrink: 0;
+}
+
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
