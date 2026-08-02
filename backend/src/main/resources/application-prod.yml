@@ -1,0 +1,16 @@
+# ==========================================================================
+# Profile: prod —— 生产环境
+# 所有敏感配置必须经 DUTY_* 环境变量注入，无默认值，缺失即启动失败。
+# ==========================================================================
+spring:
+  datasource:
+    url: ${DUTY_DB_URL}
+    username: ${DUTY_DB_USER}
+    password: ${DUTY_DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+jwt:
+  secret: ${DUTY_JWT_SECRET}
+  # 强制约束：prod 的 JWT 过期时间固定为 3600000ms（1 小时），不允许环境变量覆盖，
+  # 与 ci 的 86400000 差异以此文件为准，不做口头约定。
+  expiration: 3600000

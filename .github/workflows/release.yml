@@ -1,0 +1,56 @@
+name: release
+
+# 触发：仅 push tag，且 tag 匹配 v*.*.*（如 v1.2.0）
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    name: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image tags
+        run: |
+          echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          echo "OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
+      - name: Setup Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # GHCR 仅使用工作流自动注入的 GITHUB_TOKEN（packages: write），无需额外 Registry 密钥
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 后端镜像构建沿用 Dockerfile 的 -DskipTests：单元测试已在 ci.yml 的 backend-test 执行，
+      # 与仓库「仅 image build 可 skip」约定一致（见 backend/Dockerfile 注释）。
+      - name: Build & push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          # 标签规范（第 1 轮约定）：duty-backend:<git-sha-short> + duty-backend:<git-tag>
+          tags: |
+            ghcr.io/${{ env.OWNER_LC }}/duty-backend:${{ env.SHORT_SHA }}
+            ghcr.io/${{ env.OWNER_LC }}/duty-backend:${{ github.ref_name }}
+
+      - name: Build & push frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          # 标签规范（第 1 轮约定）：duty-frontend:<git-sha-short> + duty-frontend:<git-tag>
+          tags: |
+            ghcr.io/${{ env.OWNER_LC }}/duty-frontend:${{ env.SHORT_SHA }}
+            ghcr.io/${{ env.OWNER_LC }}/duty-frontend:${{ github.ref_name }}

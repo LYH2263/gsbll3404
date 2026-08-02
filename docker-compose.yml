@@ -7,39 +7,56 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
     environment:
-      MYSQL_ROOT_PASSWORD: "123456"
+      # 敏感值一律从 .env 的 DUTY_* 读取（见 .env.example），缺失即报错
+      MYSQL_ROOT_PASSWORD: "${DUTY_DB_PASSWORD:?missing DUTY_DB_PASSWORD, run cp .env.example .env}"
       MYSQL_DATABASE: duty_system
     ports:
-      - "3306:3306"
+      - "${DB_PORT:-3306}:3306"
     volumes:
       - db_data:/var/lib/mysql
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p123456"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\""]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 30s
 
   backend:
+    # 本地 compose 固定使用 :local 标签；CI 另打 duty-backend:<git-sha-short>
+    image: duty-backend:local
     build: ./backend
     ports:
-      - "8000:8080"
+      - "${BACKEND_PORT:-8000}:8080"
     depends_on:
       db:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/duty_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
-      SPRING_DATASOURCE_USERNAME: root
-      SPRING_DATASOURCE_PASSWORD: "123456"
+      # 仅允许 local | ci | prod；compose 场景默认 prod（敏感值全部经 DUTY_* 注入）
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      DUTY_DB_URL: "${DUTY_DB_URL:?missing DUTY_DB_URL, run cp .env.example .env}"
+      DUTY_DB_USER: "${DUTY_DB_USER:?missing DUTY_DB_USER, run cp .env.example .env}"
+      DUTY_DB_PASSWORD: "${DUTY_DB_PASSWORD:?missing DUTY_DB_PASSWORD, run cp .env.example .env}"
+      DUTY_JWT_SECRET: "${DUTY_JWT_SECRET:?missing DUTY_JWT_SECRET, run cp .env.example .env}"
+      DUTY_JWT_EXPIRATION_MS: "${DUTY_JWT_EXPIRATION_MS:-86400000}"
+    healthcheck:
+      # 依赖 backend 镜像内安装的 curl（eclipse-temurin:17-jre 基座默认无 curl/wget）
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
     restart: on-failure
 
   frontend:
+    # 本地 compose 固定使用 :local 标签；CI 另打 duty-frontend:<git-sha-short>
+    image: duty-frontend:local
     build: ./frontend
     ports:
-      - "3000:80"
+      - "${FRONTEND_PORT:-3000}:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   db_data:

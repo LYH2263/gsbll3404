@@ -90,11 +90,15 @@ erDiagram
 ## 🚀 快速启动 (Docker)
 
 1. 确保 **Docker Desktop** 已运行
-2. 在根目录执行：
+2. 初始化环境文件（或执行 `make bootstrap` 一键完成校验+复制）：
    ```bash
-   docker compose up --build
+   cp .env.example .env   # 敏感配置占位值，按需修改；.env 已被 git 忽略
    ```
-3. 等待所有容器启动完成（首次构建约需 3-5 分钟）
+3. 在根目录执行：
+   ```bash
+   make up                # 等价于 docker compose up --build -d
+   ```
+4. 等待所有容器启动完成（首次构建约需 3-5 分钟），后端健康检查通过后前端才会启动
 
 ## 🔗 服务地址
 
@@ -103,6 +107,110 @@ erDiagram
 | **前端** | http://localhost:3000 |
 | **后端 API** | http://localhost:8000 |
 | **数据库** | localhost:3306 |
+
+---
+
+## ⚙️ 工程化
+
+### 环境变量（对外只认 `DUTY_*`，禁止使用 `SPRING_DATASOURCE_*` 作为对外约定名）
+
+| 变量 | 说明 | 示例/约束 |
+|------|------|-----------|
+| `DUTY_DB_URL` | MySQL 连接串 | compose 内为 `jdbc:mysql://db:3306/...`；本机直跑改 `localhost:3306` |
+| `DUTY_DB_USER` | 数据库账号 | 如 `root` |
+| `DUTY_DB_PASSWORD` | 数据库密码（敏感） | 仅经 `.env` / CI Secret 注入，禁止写入仓库 |
+| `DUTY_JWT_SECRET` | JWT 签名密钥（敏感） | HS256 要求 ≥32 字节，仅经环境变量注入 |
+| `DUTY_JWT_EXPIRATION_MS` | JWT 过期毫秒数 | 仅 local/ci 生效；prod 固定 `3600000` |
+| `FRONTEND_PORT` / `BACKEND_PORT` / `DB_PORT` | 宿主机对外端口 | 默认 `3000` / `8000` / `3306`，容器内仍为 `80` / `8080` / `3306` |
+| `SPRING_PROFILES_ACTIVE` | 激活的 Profile | 仅允许 `local` / `ci` / `prod` |
+
+> 复制 `.env.example` → `.env` 后使用；`.env` 已被 `.gitignore` 忽略。后端内部通过
+> `spring.datasource.url: ${DUTY_DB_URL}` 方式映射，业务代码（如 `JwtUtil` 的 `${jwt.secret}`）无需改动。
+
+### 三 Profile 差异（`spring.profiles.active`，本机默认 `local`）
+
+| Profile | 用途 | 敏感配置 | JWT 过期时间 |
+|---------|------|----------|--------------|
+| `local` | 本机开发（默认） | 占位默认值，仅供本机 | `86400000`（可被 `DUTY_JWT_EXPIRATION_MS` 覆盖） |
+| `ci` | 持续集成 | 允许提交**明显非生产**占位值，保证 `mvn test` 可启动 | `86400000`（允许） |
+| `prod` | 生产 | **全部经 `DUTY_*` 注入，无默认值，缺失即启动失败** | **强制 `3600000`（1 小时），写死在 `application-prod.yml`，不允许覆盖** |
+
+### Make 目标（名称固定，只增不改）
+
+| 目标 | 说明 |
+|------|------|
+| `make bootstrap` | 校验 Node 20.x / Java 17，`.env.example` → `.env`（不存在时），末尾执行 `scripts/preflight.sh` 上线前检查 |
+| `make up` / `make down` / `make logs` | 启动（构建+后台）/ 停止 / 跟踪日志 |
+| `make prod-up` | 生产启动：`docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d` |
+| `make test-backend` | `cd backend && ./mvnw test`（**禁止 `-DskipTests`**） |
+| `make build-frontend` | `cd frontend && npm ci && npm run build` |
+
+### 构建约定
+
+- **前端**：Node 锁定 **20.x**（`package.json engines` + `.nvmrc`）；构建与 CI 一律 `npm ci`，禁止 `npm install`；生产构建 `GENERATE_SOURCEMAP=false`（`frontend/.env.production` + Dockerfile ENV）。
+- **后端**：Java **17**；CI 与文档只允许 Maven Wrapper（`./mvnw` / `mvnw.cmd`），禁止直接依赖宿主 `mvn`；`mysql-connector-j` 显式锁定 **8.3.0**。
+- **测试**：CI 中 `-DskipTests` **禁止**；唯一例外是镜像构建阶段（见 `backend/Dockerfile` 注释「仅 image build 可 skip」）。
+
+### 健康检查
+
+- 路径：`GET /api/health`，HTTP 200，响应体 `{"status":"UP"}`，匿名放行（`SecurityConfig`）。
+- Compose 中 backend 以 `curl -fsS http://127.0.0.1:8080/api/health | grep -q UP` 探测（镜像已安装 curl）；frontend `depends_on` 等待 backend **healthy**。
+
+### 生产加固
+
+- `docker-compose.prod.yml`（覆盖文件，不单独使用）：`SPRING_PROFILES_ACTIVE=prod`；后端 JVM 经 `JAVA_TOOL_OPTIONS` 注入 `-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0`；MySQL **不暴露** 3306 到宿主机（仅内部网络）；frontend/backend 端口仍经 `.env` 可配、默认 `3000`/`8000`。
+- `frontend/nginx.prod.conf`：仅 prod 挂载，`gzip on` + 静态资源 `Cache-Control: public, max-age=2592000, immutable`；API 反代仍走 `backend:8080`。
+- `scripts/preflight.sh`（Windows 附 `preflight.ps1`，CI 与文档主路径以 `.sh` 为准）：检查 `.env` 含全部 `DUTY_*` 键、`DUTY_JWT_SECRET ≥ 32`、`.nvmrc == 20`、`mvnw`、两个 workflow、`/api/health` 代码；任一失败 exit≠0，由 `make bootstrap` 末尾调用。
+- 启动：`make prod-up`；回溯验收报告见 `docs/engineering-acceptance.md`。
+
+### 镜像标签规范（CI 必须遵守）
+
+| 场景 | 标签 |
+|------|------|
+| CI 构建 | `duty-frontend:<git-sha-short>` / `duty-backend:<git-sha-short>` |
+| 本地 compose | `duty-frontend:local` / `duty-backend:local`（compose 中已显式声明 `image:`） |
+
+### CI/CD（GitHub Actions）
+
+两个工作流（位于 `.github/workflows/`，不多不少）：
+
+- `ci.yml`：`pull_request` + `push`（`main`/`master`）触发
+- `release.yml`：仅 `push` tag 且匹配 `v*.*.*`（如 `v1.2.0`）触发
+
+#### ci.yml job 依赖图
+
+```mermaid
+graph LR
+    L[lint-and-lockfile] --> B[backend-test]
+    L --> F[frontend-build]
+    L --> S[compose-smoke]
+    B --> S
+    F --> S
+```
+
+| Job | 说明 |
+|-----|------|
+| `lint-and-lockfile` | 校验 `.nvmrc == 20` 与 `engines.node == 20.x`；`npm ci` 即 lockfile 一致性强门禁；`npm audit` 仅出报告（见下） |
+| `backend-test` | Java 17 + `./mvnw test`（禁止 `-DskipTests`）；含 `HealthControllerTest`（`@WebMvcTest` 切片测试，断言 `/api/health` 返回 200 且 `status=UP`，无需真实 MySQL）；`SPRING_PROFILES_ACTIVE=ci` + `DUTY_*` CI 占位注入；`dependency:tree` 仅出报告 |
+| `frontend-build` | Node 20 + `npm ci` + `npm run build`，`GENERATE_SOURCEMAP=false`，并断言产物无 `.map` 文件（与 `backend-test` 并行） |
+| `compose-smoke` | `cp .env.example .env` → `docker compose build` + `up -d` → 等 backend **healthy** → `curl` 验证 `:8000/api/health`、`:3000/api/health`、`:3000` → `docker compose down -v`（`needs` 前三者） |
+
+#### 依赖安全门禁策略（当前轮）
+
+- 前端审计噪音主要来自 `react-scripts@5`（CRA）的传递依赖，属已知历史包袱，无法靠微调版本清零
+- 本轮策略为「**报告不阻断**」：`npm audit` / `dependency:tree` 结果写入 job summary 与 artifact（`audit-frontend.txt`、`dependency-tree.txt`），均 `continue-on-error`
+- `npm audit` 强制走 `--registry=https://registry.npmjs.org`（npmmirror 不支持 audit 接口，避免 404）
+- 后端不强制 OWASP Dependency-Check 在线刷 NVD 库，禁止因 CVE 报告导致 job 必红
+- 不要求本轮清零 high 漏洞，也不要求迁移离 CRA，后续轮次再治理
+
+#### tag 发布流程（release.yml）
+
+1. 推送形如 `v1.2.0` 的 tag（匹配 `v*.*.*`）即触发，分支 push 不会触发
+2. 使用工作流自动注入的 `GITHUB_TOKEN` 登录 GHCR（`packages: write`），**无需额外 Registry 密钥**
+3. 构建并推送镜像（GHCR 全名含 owner 前缀，镜像本体名仍为 `duty-backend` / `duty-frontend`）：
+   - `ghcr.io/<owner>/duty-backend:<git-sha-short>`、`ghcr.io/<owner>/duty-backend:<v1.2.0>`
+   - `ghcr.io/<owner>/duty-frontend:<git-sha-short>`、`ghcr.io/<owner>/duty-frontend:<v1.2.0>`
+4. 后端镜像构建沿用 Dockerfile 的 `-DskipTests`（单测已在 ci 的 `backend-test` 执行，符合「仅 image build 可 skip」约定）
 
 ---
 

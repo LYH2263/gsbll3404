@@ -1,0 +1,16 @@
+# ==========================================================================
+# Profile: ci —— 持续集成
+# 例外约定：本文件允许提交「明显非生产」的占位值，保证 CI / mvn test 能启动。
+# ==========================================================================
+spring:
+  datasource:
+    url: ${DUTY_DB_URL:jdbc:mysql://localhost:3306/duty_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${DUTY_DB_USER:root}
+    password: ${DUTY_DB_PASSWORD:ci-placeholder-password}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+jwt:
+  # 明显非生产的占位密钥（仅 CI 使用），生产必须注入 DUTY_JWT_SECRET
+  secret: ${DUTY_JWT_SECRET:ci-placeholder-secret-not-for-production-use-000}
+  # CI 环境允许 24 小时过期时间（与 prod 的 1 小时上限形成差异）
+  expiration: ${DUTY_JWT_EXPIRATION_MS:86400000}

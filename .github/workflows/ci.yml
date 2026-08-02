@@ -1,0 +1,187 @@
+name: ci
+
+# 触发：pull_request + push 到 main/master
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  # ==========================================================================
+  # Job 1: lint-and-lockfile —— 前端 lockfile / Node 版本门禁 + 审计报告
+  # ==========================================================================
+  lint-and-lockfile:
+    name: lint-and-lockfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Check frontend/.nvmrc == 20
+        run: |
+          content=$(tr -d '[:space:]' < frontend/.nvmrc)
+          echo "frontend/.nvmrc = $content"
+          [ "$content" = "20" ] || { echo "::error::frontend/.nvmrc 内容必须为 20"; exit 1; }
+
+      - name: Check package.json engines.node == 20.x
+        run: |
+          node -e "const e=(require('./frontend/package.json').engines||{}).node; console.log('engines.node =', e); if(e!=='20.x'){console.error('engines.node 必须为 20.x'); process.exit(1)}"
+
+      # npm ci 即 lockfile 一致性强门禁：package-lock.json 与 package.json 不一致会直接失败
+      - name: npm ci (lockfile gate)
+        working-directory: frontend
+        run: npm ci
+
+      # 依赖安全门禁（前端）：强制官方 registry（npmmirror 不支持 audit 接口）；
+      # 策略为「报告不阻断」——结果写入 job summary 与 artifact，CVE 不使 job 必红
+      - name: npm audit (report only)
+        working-directory: frontend
+        continue-on-error: true
+        run: |
+          npm audit --audit-level=high --registry=https://registry.npmjs.org > audit-frontend.txt 2>&1 || true
+          cat audit-frontend.txt
+          { echo "## npm audit（high 及以上，报告不阻断）"; echo '```text'; cat audit-frontend.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload audit-frontend.txt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-frontend
+          path: frontend/audit-frontend.txt
+          if-no-files-found: ignore
+
+  # ==========================================================================
+  # Job 2: backend-test —— Java 17 + ./mvnw test（禁止 -DskipTests）
+  # 切片测试（@WebMvcTest）无需真实 MySQL，故不需要 Service Container
+  # ==========================================================================
+  backend-test:
+    name: backend-test
+    needs: lint-and-lockfile
+    runs-on: ubuntu-latest
+    env:
+      # CI 专用非生产占位值（与 application-ci.yml 的例外约定一致）
+      SPRING_PROFILES_ACTIVE: ci
+      DUTY_DB_URL: jdbc:mysql://localhost:3306/duty_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      DUTY_DB_USER: root
+      DUTY_DB_PASSWORD: ci-placeholder-password
+      DUTY_JWT_SECRET: ci-placeholder-secret-not-for-production-use-000
+      DUTY_JWT_EXPIRATION_MS: "86400000"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      # 测试阶段禁止 -DskipTests（唯一例外为镜像构建，见 backend/Dockerfile 注释）
+      - name: ./mvnw test
+        working-directory: backend
+        run: ./mvnw -B test
+
+      # 依赖安全门禁（后端）：仅导出依赖树报告，不因 CVE 阻断 job
+      - name: Export dependency tree (report only)
+        working-directory: backend
+        continue-on-error: true
+        run: ./mvnw -q -B dependency:tree -DoutputFile=dependency-tree.txt
+
+      - name: Upload dependency-tree.txt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-tree-backend
+          path: backend/dependency-tree.txt
+          if-no-files-found: ignore
+
+  # ==========================================================================
+  # Job 3: frontend-build —— Node 20 + npm ci + npm run build（与 backend-test 并行）
+  # ==========================================================================
+  frontend-build:
+    name: frontend-build
+    needs: lint-and-lockfile
+    runs-on: ubuntu-latest
+    env:
+      GENERATE_SOURCEMAP: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 构建与 CI 一律 npm ci，禁止 npm install
+      - name: npm ci
+        working-directory: frontend
+        run: npm ci
+
+      - name: npm run build
+        working-directory: frontend
+        run: npm run build
+
+      - name: Assert no sourcemap artifacts
+        run: |
+          if find frontend/build -name '*.map' | grep -q .; then
+            echo "::error::生产构建不应包含 sourcemap (.map) 产物"
+            exit 1
+          fi
+
+  # ==========================================================================
+  # Job 4: compose-smoke —— 全栈构建启动 + 健康检查冒烟（needs 前三者）
+  # ==========================================================================
+  compose-smoke:
+    name: compose-smoke
+    needs:
+      - lint-and-lockfile
+      - backend-test
+      - frontend-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare .env
+        run: cp .env.example .env
+
+      - name: docker compose build
+        run: docker compose build
+
+      - name: docker compose up -d
+        run: docker compose up -d
+
+      - name: Wait for backend healthy
+        run: |
+          for i in $(seq 1 36); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' label-3404-backend-1 2>/dev/null || echo missing)
+            echo "[$i] backend health: $status"
+            if [ "$status" = "healthy" ]; then exit 0; fi
+            sleep 5
+          done
+          docker compose ps
+          docker compose logs backend
+          echo "::error::backend 未在预期时间内转为 healthy"
+          exit 1
+
+      # 冒烟：后端健康接口（直连 + 经 nginx 代理）与前端首页
+      - name: Smoke test
+        run: |
+          curl -fsS --retry 12 --retry-delay 5 --retry-all-errors http://localhost:8000/api/health | grep -q '"status":"UP"'
+          curl -fsS --retry 12 --retry-delay 5 --retry-all-errors http://localhost:3000/api/health | grep -q '"status":"UP"'
+          code=$(curl -s -o /dev/null -w '%{http_code}' --retry 12 --retry-delay 5 --retry-all-errors http://localhost:3000)
+          echo "frontend http_code=$code"
+          [ "$code" = "200" ]
+
+      - name: docker compose down -v
+        if: always()
+        run: docker compose down -v
