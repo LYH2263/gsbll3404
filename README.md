@@ -145,6 +145,178 @@ erDiagram
 
 ---
 
+## 🏗️ 工程化基线
+
+### 环境变量
+
+所有敏感配置与环境差异均通过环境变量注入，**禁止**将生产密钥写入可提交源码。根目录提供 `.env.example` 作为模板：
+
+```bash
+cp .env.example .env
+# 按需修改 .env 中的值
+```
+
+| 变量名 | 说明 | 示例值 |
+|--------|------|--------|
+| `DUTY_DB_URL` | MySQL JDBC 连接串 | `jdbc:mysql://db:3306/duty_system?...` |
+| `DUTY_DB_USER` | 数据库用户名 | `root` |
+| `DUTY_DB_PASSWORD` | 数据库密码（生产必须注入） | — |
+| `DUTY_JWT_SECRET` | JWT 签名密钥（生产必须注入） | — |
+| `DUTY_JWT_EXPIRATION_MS` | JWT 过期时间（毫秒） | `86400000` |
+| `MYSQL_ROOT_PASSWORD` | MySQL 容器 root 密码（首次初始化） | — |
+| `MYSQL_DATABASE` | 自动创建的数据库名 | `duty_system` |
+| `SPRING_PROFILES_ACTIVE` | 激活的 Spring Profile | `local` |
+| `FRONTEND_PORT` | 前端宿主机端口 | `3000` |
+| `BACKEND_PORT` | 后端宿主机端口 | `8000` |
+| `MYSQL_PORT` | MySQL 宿主机端口 | `3306` |
+
+> 对外约定的环境变量名统一为 `DUTY_*`，不得使用 `SPRING_DATASOURCE_*` 作为对外配置名。
+
+### Spring Profile 三环境
+
+系统**仅允许**以下三个 Profile，禁止使用 `dev`/`staging`/`test` 等别名：
+
+| Profile | 用途 | JWT 过期时间 | 密钥来源 | 说明 |
+|---------|------|-------------|----------|------|
+| `local` | 本地开发 | `86400000` (24h) | 环境变量 + 本地默认占位值 | 默认 Profile，可通过 `.env` 覆盖 |
+| `ci` | CI / 自动化测试 | `86400000` (24h) | 可提交的非生产占位值 | 保证 `mvn test` 无需手工配库即可启动 |
+| `prod` | 生产部署 | **`3600000` (1h，强制)** | 必须通过环境变量注入 | 无任何内置默认密钥，缺失即启动失败 |
+
+Profile 激活方式：
+
+```bash
+# 方式 1：环境变量
+export SPRING_PROFILES_ACTIVE=prod
+
+# 方式 2：JVM 参数
+java -jar app.jar --spring.profiles.active=prod
+```
+
+配置文件结构：
+
+- [application.yml](file:///d:/Agsb731/gsbll3404/backend/src/main/resources/application.yml) — 公共配置，默认激活 `local`
+- [application-local.yml](file:///d:/Agsb731/gsbll3404/backend/src/main/resources/application-local.yml) — 本地环境
+- [application-ci.yml](file:///d:/Agsb731/gsbll3404/backend/src/main/resources/application-ci.yml) — CI 环境（含占位密钥）
+- [application-prod.yml](file:///d:/Agsb731/gsbll3404/backend/src/main/resources/application-prod.yml) — 生产环境（强制 1h JWT）
+
+### make 目标
+
+根目录 [Makefile](file:///d:/Agsb731/gsbll3404/Makefile) 提供以下固定目标：
+
+| 命令 | 说明 |
+|------|------|
+| `make bootstrap` | 校验 Node 20 / Java 17 版本；若 `.env` 不存在则从 `.env.example` 复制 |
+| `make up` | 构建并后台启动所有容器（等价于 `docker compose up -d --build`） |
+| `make down` | 停止并移除所有容器 |
+| `make logs` | 跟踪查看所有容器日志（`docker compose logs -f`） |
+| `make test-backend` | 使用 Maven Wrapper 运行后端测试（`./mvnw test`，**禁止 skipTests**） |
+| `make build-frontend` | 前端生产构建（`npm ci` + `GENERATE_SOURCEMAP=false npm run build`） |
+
+### 构建与依赖约定
+
+**前端**：
+- Node 版本锁定 **20.x**（见 [.nvmrc](file:///d:/Agsb731/gsbll3404/frontend/.nvmrc) 与 `package.json` 的 `engines.node`）
+- 依赖安装必须使用 `npm ci`，禁止 `npm install`
+- 生产构建强制 `GENERATE_SOURCEMAP=false`，不输出 sourcemap
+
+**后端**：
+- Java **17**
+- 统一使用 Maven Wrapper（`./mvnw` / `mvnw.cmd`），禁止依赖宿主 `mvn`
+- `mysql-connector-j` 版本显式锁定为 `8.3.0`
+- CI 测试阶段**禁止** `-DskipTests`；仅 Docker 镜像构建可 skip（见 Dockerfile 注释）
+
+### 健康检查
+
+后端提供匿名可访问的健康检查接口：
+
+```
+GET /api/health
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"status":"UP"}
+```
+
+- 该接口在 [SecurityConfig](file:///d:/Agsb731/gsbll3404/backend/src/main/java/com/duty/security/SecurityConfig.java) 中匿名放行
+- Docker Compose 中 `backend` 服务通过该接口执行 healthcheck（运行时镜像已安装 `curl`）
+- `frontend` 服务通过 `depends_on.condition: service_healthy` 等待后端真正就绪后才启动
+
+### 容器端口与镜像标签
+
+**端口映射**（对外保持兼容）：
+
+| 服务 | 宿主机端口 | 容器内端口 |
+|------|-----------|-----------|
+| 前端 | `3000` | `80` (Nginx) |
+| 后端 | `8000` | `8080` (Spring Boot) |
+| MySQL | `3306` | `3306` |
+
+**镜像标签规范**：
+
+- 本地 Compose 使用：`duty-frontend:local`、`duty-backend:local`
+- CI/CD 构建须打：`duty-frontend:<git-sha-short>`、`duty-backend:<git-sha-short>`
+- Compose project name 固定为 `label-3404`
+
+### CI/CD
+
+GitHub Actions 工作流位于 [.github/workflows/](file:///d:/Agsb731/gsbll3404/.github/workflows/)，共两个文件：
+
+- [ci.yml](file:///d:/Agsb731/gsbll3404/.github/workflows/ci.yml) — `pull_request` 与 `push` 到 `main`/`master` 时触发
+- [release.yml](file:///d:/Agsb731/gsbll3404/.github/workflows/release.yml) — 仅推送 `v*.*.*` tag 时触发
+
+**CI Job 依赖图**：
+
+```
+              ┌───────────────────────┐
+              │  lint-and-lockfile    │  Node 20 / npm ci / .nvmrc & engines 校验
+              └───────────┬───────────┘
+                           │
+        ┌──────────────────┼──────────────────┐
+        ▼                  ▼                  ▼
+┌───────────────┐  ┌───────────────┐  ┌───────────────┐
+│ backend-test  │  │ frontend-build│  │  (并行执行)    │
+│ JDK17/mvnw    │  │ Node20/npm ci │  │               │
+│ test (禁skip) │  │ sourcemap关   │  │               │
+└───────┬───────┘  └───────┬───────┘  └───────────────┘
+        └──────────────────┼──────────────────┘
+                           ▼
+                  ┌───────────────────┐
+                  │  compose-smoke    │  cp .env.example .env
+                  │  needs 前三者      │  docker compose build/up
+                  │                   │  等待 backend healthy
+                  │                   │  curl :8000/api/health + :3000
+                  │                   │  down -v
+                  └───────────────────┘
+```
+
+| Job | 关键动作 |
+|-----|---------|
+| `lint-and-lockfile` | `npm ci`（lockfile 不一致即失败）；校验 `.nvmrc==20`、`engines.node` 含 `20`；`npm audit --audit-level=high`（报告不阻断） |
+| `backend-test` | JDK 17 + `./mvnw -B test`（**禁止** `-DskipTests`）；注入 `SPRING_PROFILES_ACTIVE=ci` 与非生产 `DUTY_*` 占位值；输出 `dependency:tree` 作为安全报告 artifact |
+| `frontend-build` | Node 20 + `npm ci` + `GENERATE_SOURCEMAP=false npm run build`；校验产物中无 `.map` 文件 |
+| `compose-smoke` | `cp .env.example .env` → `docker compose build` → `up -d`；轮询 backend 容器 `Health=healthy`；分别 `curl` `http://localhost:8000/api/health`（须含 `"UP"`）与 `http://localhost:3000`（须 200）；最后 `down -v` |
+
+**后端测试策略**：`backend-test` 使用 `@WebMvcTest` 切片测试 [HealthControllerTest](file:///d:/Agsb731/gsbll3404/backend/src/test/java/com/duty/controller/HealthControllerTest.java)（断言 `/api/health` 返回 200 且 `status=UP`）与不依赖容器的 [JwtUtilTest](file:///d:/Agsb731/gsbll3404/backend/src/test/java/com/duty/security/JwtUtilTest.java)，无需启动真实 MySQL；`application-ci.yml` 提供的占位密钥仅用于 CI 上下文，不构成生产默认值。
+
+**依赖安全门禁（报告不阻断）**：
+
+- 前端使用 `npm audit --audit-level=high --registry=https://registry.npmjs.org` 强制走官方源（npmmirror 不支持 audit 端点），结果写入 job summary 与 `audit-frontend.txt` artifact，`continue-on-error: true` 不阻断流水线。
+- 当前已知前端审计噪音主要来自 CRA 的 `react-scripts@5` 及其传递依赖（如旧版 `nth-check`、`postcss`、`loader-utils` 等），本轮不要求清零，也不要求迁移出 CRA。
+- 后端不启用 OWASP Dependency-Check 在线刷库（NVD 拉取慢且易波动）；改为 `./mvnw dependency:tree` 输出文本 artifact 供后续审查，CVE 不会导致 job 失败。
+- 所有安全步骤均使用 `if: always()`，即使前置步骤失败也会保留审计产物。
+
+**Tag 发布流程（release.yml）**：
+
+1. 本地打 tag：`git tag v1.2.0 && git push origin v1.2.0`（tag 必须匹配 `v*.*.*`）
+2. `release.yml` 被触发，登录 GHCR（使用内置 `GITHUB_TOKEN`，无需额外密钥）
+3. 分别构建前端/后端镜像并推送，每个镜像打两个标签：
+   - `duty-frontend:<git-sha-short>` / `duty-backend:<git-sha-short>`（如 `d1e2f3a`，不可变）
+   - `duty-frontend:<git-tag>` / `duty-backend:<git-tag>`（如 `v1.2.0`，语义化版本）
+4. 镜像完整路径形如 `ghcr.io/<owner-小写>/duty-backend:<tag>`（本地 compose 仍使用 `duty-backend:local`）。
+5. release 阶段后端镜像构建使用 `-DskipTests`，这是第 1 轮约定的「仅 image build 可 skip」场景——测试门禁已在 `ci.yml` 的 `backend-test` job 中通过 `./mvnw test` 强制执行。
+
+---
+
 ## 📂 项目结构
 
 ```

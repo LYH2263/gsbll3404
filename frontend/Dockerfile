@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm config set registry https://registry.npmmirror.com
 RUN npm ci
 COPY . .
+ENV GENERATE_SOURCEMAP=false
 RUN npm run build
 
 FROM nginx:alpine

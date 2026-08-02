@@ -7,10 +7,12 @@ server:
       enabled: true
 
 spring:
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/duty_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
-    username: ${SPRING_DATASOURCE_USERNAME:root}
-    password: ${SPRING_DATASOURCE_PASSWORD:123456}
+    url: ${DUTY_DB_URL}
+    username: ${DUTY_DB_USER}
+    password: ${DUTY_DB_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
@@ -30,8 +32,8 @@ mybatis-plus:
       logic-not-delete-value: 0
 
 jwt:
-  secret: DutySystemSecretKey2024VeryLongSecureKeyForJWTTokenGeneration1234567890ABCDEF
-  expiration: 86400000
+  secret: ${DUTY_JWT_SECRET}
+  expiration: ${DUTY_JWT_EXPIRATION_MS}
 
 logging:
   level:
