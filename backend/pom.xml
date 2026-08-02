@@ -22,6 +22,8 @@
         <java.version>17</java.version>
         <mybatis-plus.version>3.5.5</mybatis-plus.version>
         <jjwt.version>0.12.5</jjwt.version>
+        <!-- 显式固定 mysql 驱动版本，不依赖 Spring Boot BOM 隐式版本 -->
+        <mysql-connector.version>8.3.0</mysql-connector.version>
     </properties>
 
     <dependencies>
@@ -49,6 +51,7 @@
         <dependency>
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
+            <version>${mysql-connector.version}</version>
             <scope>runtime</scope>
         </dependency>
 

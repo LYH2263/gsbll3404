@@ -7,15 +7,16 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
     environment:
-      MYSQL_ROOT_PASSWORD: "123456"
+      # root 口令复用 DUTY_DB_PASSWORD；库名固定
+      MYSQL_ROOT_PASSWORD: "${DUTY_DB_PASSWORD}"
       MYSQL_DATABASE: duty_system
     ports:
-      - "3306:3306"
+      - "${DB_PORT:-3306}:3306"
     volumes:
       - db_data:/var/lib/mysql
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p123456"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DUTY_DB_PASSWORD}"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -23,23 +24,38 @@ services:
 
   backend:
     build: ./backend
+    image: duty-backend:local
     ports:
-      - "8000:8080"
+      - "${BACKEND_PORT:-8000}:8080"
     depends_on:
       db:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/duty_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
-      SPRING_DATASOURCE_USERNAME: root
-      SPRING_DATASOURCE_PASSWORD: "123456"
+      # 对外仅认 DUTY_*，容器内在 application-*.yml 里映射到 spring.datasource.*
+      SPRING_PROFILES_ACTIVE: prod
+      DUTY_DB_URL: "${DUTY_DB_URL}"
+      DUTY_DB_USER: "${DUTY_DB_USER}"
+      DUTY_DB_PASSWORD: "${DUTY_DB_PASSWORD}"
+      DUTY_JWT_SECRET: "${DUTY_JWT_SECRET}"
+      DUTY_JWT_EXPIRATION_MS: "${DUTY_JWT_EXPIRATION_MS}"
+    healthcheck:
+      # 探测容器内 8080 的 /api/health（返回 {"status":"UP"}）；
+      # Dockerfile 已安装 curl，此探测真实可用。
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
     restart: on-failure
 
   frontend:
     build: ./frontend
+    image: duty-frontend:local
     ports:
-      - "3000:80"
+      - "${FRONTEND_PORT:-3000}:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   db_data:

@@ -1,0 +1,159 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  # 1) 前端锁文件 / Node 版本 / engines 门禁 + 依赖审计（报告不阻断）
+  lint-and-lockfile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+
+      # npm ci 会在 package-lock.json 与 package.json 不一致时直接失败 → 充当门禁
+      - name: npm ci (lockfile 一致性门禁)
+        run: npm ci
+
+      - name: 校验 .nvmrc 为 20
+        run: |
+          content="$(tr -d '[:space:]' < .nvmrc)"
+          echo ".nvmrc = '$content'"
+          test "$content" = "20"
+
+      - name: 校验 package.json engines.node
+        run: |
+          node -e "const e=require('./package.json').engines||{}; if(e.node!=='20.x'){console.error('engines.node 期望 20.x，实际:',e.node);process.exit(1)} console.log('engines.node =',e.node)"
+
+      # 依赖安全门禁：强制走官方源（npmmirror 不支持 audit 接口），允许失败但必须留档
+      - name: npm audit (high) — 报告不阻断
+        continue-on-error: true
+        run: |
+          npm audit --audit-level=high --registry=https://registry.npmjs.org | tee audit-frontend.txt
+          {
+            echo '### 前端 npm audit（high，报告不阻断）';
+            echo '```';
+            cat audit-frontend.txt;
+            echo '```';
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传前端审计报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-frontend
+          path: frontend/audit-frontend.txt
+          if-no-files-found: warn
+
+  # 2) 后端测试：Java 17 + ./mvnw test（禁止 -DskipTests）
+  backend-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      SPRING_PROFILES_ACTIVE: ci
+      # CI 专用非生产占位值（application-ci.yml 亦内置占位，双保险）
+      DUTY_DB_URL: jdbc:mysql://localhost:3306/duty_system?useSSL=false
+      DUTY_DB_USER: ci
+      DUTY_DB_PASSWORD: ci-placeholder-password
+      DUTY_JWT_SECRET: ci-placeholder-secret-not-for-production-32bytes!!
+      DUTY_JWT_EXPIRATION_MS: "86400000"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      # 测试为纯单元/切片测试，不连库，故不起 MySQL Service Container
+      - name: mvnw test (禁止 skipTests)
+        run: ./mvnw test
+
+      # 后端依赖门禁：仅输出依赖树报告，不做在线刷库、不因 CVE 变红
+      - name: 依赖树报告
+        if: always()
+        run: ./mvnw -q dependency:tree | tee dependency-tree.txt
+
+      - name: 上传后端依赖报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-dependency-tree
+          path: backend/dependency-tree.txt
+          if-no-files-found: warn
+
+  # 3) 前端生产构建：Node 20 + npm ci + build（关闭 sourcemap）
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      GENERATE_SOURCEMAP: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+
+      - name: npm ci
+        run: npm ci
+
+      - name: npm run build
+        run: npm run build
+
+  # 4) 端到端 compose 冒烟：必须在前三者之后
+  compose-smoke:
+    runs-on: ubuntu-latest
+    needs: [lint-and-lockfile, backend-test, frontend-build]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备 .env（占位值）
+        run: cp .env.example .env
+
+      - name: docker compose build
+        run: docker compose build
+
+      - name: docker compose up -d
+        run: docker compose up -d
+
+      - name: 等待 backend healthy
+        run: |
+          for i in $(seq 1 30); do
+            status="$(docker inspect -f '{{ .State.Health.Status }}' "$(docker compose ps -q backend)" 2>/dev/null || echo starting)"
+            echo "backend health: $status ($i/30)"
+            if [ "$status" = "healthy" ]; then exit 0; fi
+            sleep 5
+          done
+          echo "backend 未在超时内 healthy"; docker compose ps; docker compose logs backend; exit 1
+
+      - name: curl /api/health (8000)
+        run: |
+          body="$(curl -fsS http://localhost:8000/api/health)"
+          echo "health body: $body"
+          echo "$body" | grep -q 'UP'
+
+      - name: curl 前端 (3000)
+        run: curl -fsS http://localhost:3000 > /dev/null
+
+      - name: docker compose down -v
+        if: always()
+        run: docker compose down -v
