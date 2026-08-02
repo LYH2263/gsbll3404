@@ -1,0 +1,9 @@
+spring:
+  datasource:
+    url: ${DUTY_DB_URL:jdbc:mysql://localhost:3306/duty_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${DUTY_DB_USER:ci}
+    password: ${DUTY_DB_PASSWORD:ci_placeholder_only}
+
+jwt:
+  secret: ${DUTY_JWT_SECRET:ci_placeholder_secret_not_for_prod_0123456789abcdef}
+  expiration: ${DUTY_JWT_EXPIRATION_MS:86400000}
