@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: ${DUTY_DB_URL}
+    username: ${DUTY_DB_USER}
+    password: ${DUTY_DB_PASSWORD}
+
+jwt:
+  secret: ${DUTY_JWT_SECRET}
+  expiration: ${DUTY_JWT_EXPIRATION_MS:3600000}
+
+logging:
+  level:
+    root: WARN
+    com.duty: INFO
+    com.duty.mapper: WARN

@@ -1,0 +1,45 @@
+# =============================================================================
+# 生产环境 Compose 覆盖文件
+# 用法：docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# 本文件仅覆盖生产差异项；公共定义仍以 docker-compose.yml 为准。
+# 严禁把本文件单独使用。
+# =============================================================================
+
+services:
+  db:
+    # 生产环境：MySQL 仅在内部网络可达，不向宿主机暴露 3306
+    ports: !reset []
+    restart: unless-stopped
+
+  backend:
+    # 生产固定镜像标签（本地 compose 仍使用 duty-backend:local，不破坏第 1 轮约定）
+    image: duty-backend:local
+    restart: unless-stopped
+    environment:
+      # 强制使用 prod profile（JWT 1h 过期、无内置默认密钥）
+      SPRING_PROFILES_ACTIVE: prod
+      DUTY_DB_URL: jdbc:mysql://db:3306/${MYSQL_DATABASE:-duty_system}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      DUTY_DB_USER: root
+      DUTY_DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      DUTY_JWT_SECRET: ${DUTY_JWT_SECRET}
+      # prod profile 已默认 3600000；此处显式声明确保不被 .env 的 24h 覆盖
+      DUTY_JWT_EXPIRATION_MS: 3600000
+      JAVA_OPTS: >-
+        -XX:+UseContainerSupport
+        -XX:MaxRAMPercentage=75.0
+    # 端口可通过 .env 配置；默认仍为 8000
+    ports:
+      - "${BACKEND_PORT:-8000}:8080"
+    # 覆盖 entrypoint，注入 JAVA_OPTS（基础镜像 ENTRYPOINT 是 exec 形式的 java -jar，
+    # 直接设置 command 会被当作 jar 参数；这里改用 shell 形式以便展开 JAVA_OPTS）
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["exec java $$JAVA_OPTS -jar -Dfile.encoding=UTF-8 app.jar"]
+
+  frontend:
+    image: duty-frontend:local
+    restart: unless-stopped
+    # 挂载生产专用 Nginx 配置（gzip + 静态资源缓存），覆盖镜像内默认配置
+    volumes:
+      - ./frontend/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
