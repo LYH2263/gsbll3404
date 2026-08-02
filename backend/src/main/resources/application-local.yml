@@ -1,0 +1,15 @@
+# ==========================================================================
+# Profile: local（默认）—— 本机开发
+# 占位默认值仅供本机开发使用，禁止在此写入任何真实密钥。
+# ==========================================================================
+spring:
+  datasource:
+    url: ${DUTY_DB_URL:jdbc:mysql://localhost:3306/duty_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${DUTY_DB_USER:root}
+    password: ${DUTY_DB_PASSWORD:123456}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+jwt:
+  # 映射自 DUTY_JWT_SECRET；占位默认值仅用于本机开发
+  secret: ${DUTY_JWT_SECRET:local-dev-only-placeholder-secret-0123456789}
+  expiration: ${DUTY_JWT_EXPIRATION_MS:86400000}

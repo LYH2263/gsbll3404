@@ -1,3 +1,10 @@
 # 题目与对话（非项目交付物）
 题目.md
 对话/
+
+# 环境密钥文件（.env.example 为示例模板，仍可提交）
+.env
+!.env.example
+
+# 构建产物
+target/

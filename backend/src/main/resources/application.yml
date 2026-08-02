@@ -7,15 +7,17 @@ server:
       enabled: true
 
 spring:
-  datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/duty_system?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
-    username: ${SPRING_DATASOURCE_USERNAME:root}
-    password: ${SPRING_DATASOURCE_PASSWORD:123456}
-    driver-class-name: com.mysql.cj.jdbc.Driver
+  profiles:
+    # 环境分层仅允许三个值：local（默认，本机开发）| ci | prod
+    # 各环境差异见 application-local.yml / application-ci.yml / application-prod.yml
+    active: ${SPRING_PROFILES_ACTIVE:local}
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
     default-property-inclusion: non_null
+
+# 注意：数据源与 JWT 配置已下沉到各 Profile 文件，敏感值一律经 DUTY_* 环境变量注入，
+# 本文件不再保存任何密钥/密码默认值（对外约定名只允许 DUTY_*，见 .env.example）。
 
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
@@ -28,10 +30,6 @@ mybatis-plus:
       logic-delete-field: deleted
       logic-delete-value: 1
       logic-not-delete-value: 0
-
-jwt:
-  secret: DutySystemSecretKey2024VeryLongSecureKeyForJWTTokenGeneration1234567890ABCDEF
-  expiration: 86400000
 
 logging:
   level:
